@@ -351,6 +351,9 @@ func serverRunning(_ port: Int) -> Bool {
     return ok
 }
 
+let serverLaunchLock = NSLock()
+var applicationIsQuitting = false
+
 func launchServer(_ q: Quant, cfg: SvcCfg) {
     guard !serverRunning(cfg.port) else { return }
     let key = loadOrCreateKey()
@@ -361,17 +364,62 @@ func launchServer(_ q: Quant, cfg: SvcCfg) {
     nohup "\(sb)" -m "\(modelDir)/\(q.folder)-00001-of-00002.gguf" -c \(cfg.context) \(fa)\(kvq)-ngl \(cfgNGL) \
       --host 127.0.0.1 --port \(cfg.port) --alias \(q.modelID) --api-key "\(key)" >/tmp/qwen4-\(cfg.port).log 2>&1 &
     """
+    serverLaunchLock.lock()
+    defer { serverLaunchLock.unlock() }
+    // 退出清理与启动必须互斥，避免服务在退出检查之后才落盘启动。
+    guard !applicationIsQuitting else { return }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/bash")
     p.arguments = ["-c", script]
-    try? p.run()
+    do {
+        try p.run()
+        // 等启动 shell 返回，保证随后的退出清理一定能看到已拉起的进程。
+        p.waitUntilExit()
+    } catch {}
+}
+
+func serverProcessIDs(_ port: Int) -> [pid_t] {
+    let out = Pipe()
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    // 只清理本应用的 Qwen4 服务，避免误杀同端口上的其他 llama-server。
+    p.arguments = ["-f", "(^|/)llama-server( |$).*--port \(port)( |$).*--alias \(modelPrefix)-"]
+    p.standardOutput = out
+    do {
+        try p.run()
+        p.waitUntilExit()
+    } catch {
+        return []
+    }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    return String(data: data, encoding: .utf8)?
+        .split(whereSeparator: \.isNewline)
+        .compactMap { pid_t($0) } ?? []
 }
 
 func killServer(_ port: Int) {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-    p.arguments = ["-f", "llama-server.*--port \(port)"]
-    try? p.run()
+    for pid in serverProcessIDs(port) {
+        kill(pid, SIGTERM)
+    }
+}
+
+func stopAllServersAndWait() {
+    let ports = Set([cfgMain.port, cfgSub.port])
+    let pids = Set(ports.flatMap { serverProcessIDs($0) })
+    for pid in pids {
+        kill(pid, SIGTERM)
+    }
+
+    // 给 llama-server 释放模型与 KV Cache 的机会，超时后再强制结束。
+    let deadline = Date().addingTimeInterval(5)
+    while Date() < deadline {
+        let remaining = pids.filter { kill($0, 0) == 0 }
+        if remaining.isEmpty { return }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    for pid in pids where kill(pid, 0) == 0 {
+        kill(pid, SIGKILL)
+    }
 }
 
 func copyPB(_ s: String) {
@@ -622,8 +670,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuToggleSub() { toggle(main: false) }
     @objc func openSite() { if let u = URL(string: projectGitHubURL) { NSWorkspace.shared.open(u) } }
     @objc func quitApp() {
-        activeProcess?.terminate()
         NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        // 与 launchServer 互斥，确保退出过程中不会再拉起新的推理服务。
+        serverLaunchLock.lock()
+        applicationIsQuitting = true
+        serverLaunchLock.unlock()
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_: Notification) {
+        timer?.invalidate()
+        activeProcess?.terminate()
+        stopAllServersAndWait()
     }
 
     func toggle(main: Bool) {

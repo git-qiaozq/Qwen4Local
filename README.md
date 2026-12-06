@@ -12,7 +12,7 @@
 - **一键下载部署**：从 ModelScope 国内镜像下载 GGUF 权重（断点续传、实时进度），自动校验并启动
 - **双服务架构**：主服务（256K 上下文，供主 agent）+ 子服务（128K，供子 agent），独立启停互不踩缓存
 - **OpenAI 兼容**：同时支持 Chat Completions / Responses / Anthropic Messages 三种接口
-- **菜单栏常驻**：Q4 logo 三态显示运行状态，可随时启停
+- **菜单栏常驻**：Q4 logo 三态显示运行状态，可随时启停；退出 App 会停止主/子推理服务并释放内存
 - **高级设置**：上下文长度、端口、GPU 层数、Flash Attention、KV Cache 量化均可调
 
 ## 硬件要求
