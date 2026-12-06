@@ -442,6 +442,40 @@ func statusDotImage(_ on: Bool, size: CGFloat = 18) -> NSImage {
 }
 
 // ================= 界面与控制器 =================
+func adaptiveColor(light: NSColor, dark: NSColor) -> NSColor {
+    NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    }
+}
+
+final class RoundedView: NSView {
+    private let fill: NSColor
+    private let stroke: NSColor?
+
+    init(frame: NSRect, fill: NSColor, radius: CGFloat, stroke: NSColor? = nil) {
+        self.fill = fill
+        self.stroke = stroke
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = radius
+        layer?.masksToBounds = true
+        refreshColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshColors()
+    }
+
+    private func refreshColors() {
+        layer?.backgroundColor = fill.cgColor
+        layer?.borderColor = stroke?.cgColor
+        layer?.borderWidth = stroke == nil ? 0 : 1
+    }
+}
+
 enum StepState { case pending, running, done, skipped }
 func sym(_ s: StepState) -> String {
     switch s {
@@ -486,8 +520,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // 服务视图控件
     var svcHwLabel: NSTextField!
-    var boxMain: NSBox!
-    var boxSub: NSBox!
+    var boxMain: NSView!
+    var boxSub: NSView!
     var mainDot: NSImageView!
     var subDot: NSImageView!
     var mainStatus: NSTextField!
@@ -497,6 +531,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var mainChatBtn: NSButton!
     var infoRows: [NSTextField] = []
     var copyBtns: [String: NSButton] = [:]
+    var endpointBadges: [String: NSTextField] = [:]
 
     // 高级设置窗口
     var settingsWindow: NSWindow?
@@ -818,7 +853,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mainDot = NSImageView(frame: NSRect(x: 22, y: 548, width: 20, height: 20))
         serviceView.addSubview(mainDot)
         mainStatus = label(NSRect(x: 48, y: 549, width: 348, height: 18), "主服务未运行")
-        mainStatus.font = .boldSystemFont(ofSize: 12.5)
+        mainStatus.font = .systemFont(ofSize: 13, weight: .semibold)
         serviceView.addSubview(mainStatus)
         mainStopBtn = button(NSRect(x: 404, y: 544, width: 92, height: 28), "启动", #selector(toggleMainUI))
         serviceView.addSubview(mainStopBtn)
@@ -826,37 +861,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         serviceView.addSubview(mainChatBtn)
 
         let initCtxM = cfgMain.context >= 1024 ? "\(cfgMain.context / 1024)K" : "\(cfgMain.context)"
-        boxMain = NSBox(frame: NSRect(x: 20, y: 382, width: 580, height: 156))
-        boxMain.titleFont = .systemFont(ofSize: 12, weight: .semibold)
-        boxMain.title = "主服务 · OpenAI 兼容接口（主 Agent · \(initCtxM) · 端口 \(cfgMain.port)）"
+        boxMain = makeEndpointCard(
+            frame: NSRect(x: 20, y: 368, width: 580, height: 170),
+            title: "主服务 · 主 Agent 接口",
+            subtitle: "OpenAI & Anthropic 兼容 · 长上下文推理",
+            context: initCtxM, port: cfgMain.port, key: "main"
+        )
         serviceView.addSubview(boxMain)
-        if let cv = boxMain.contentView {
-            addRow(cv, "Base URL", apiURL(cfgMain.port), y: 94, tag: "main_url")
-            addRow(cv, "API Key", loadOrCreateKey(), y: 54, tag: "main_key")
-            addRow(cv, "模型 ID", modelPrefix + "-UD-Q4_K_XL", y: 14, tag: "main_model")
-        }
+        addRow(boxMain, "Base URL", apiURL(cfgMain.port), y: 79, tag: "main_url")
+        addRow(boxMain, "API Key", loadOrCreateKey(), y: 42, tag: "main_key")
+        addRow(boxMain, "模型 ID", modelPrefix + "-UD-Q4_K_XL", y: 5, tag: "main_model")
 
         // 子服务区
         subDot = NSImageView(frame: NSRect(x: 22, y: 338, width: 20, height: 20))
         serviceView.addSubview(subDot)
         subStatus = label(NSRect(x: 48, y: 339, width: 348, height: 18), "子服务未运行")
-        subStatus.font = .boldSystemFont(ofSize: 12.5)
+        subStatus.font = .systemFont(ofSize: 13, weight: .semibold)
         serviceView.addSubview(subStatus)
         subStopBtn = button(NSRect(x: 404, y: 334, width: 92, height: 28), "启动", #selector(toggleSubUI))
         serviceView.addSubview(subStopBtn)
 
         let initCtxS = cfgSub.context >= 1024 ? "\(cfgSub.context / 1024)K" : "\(cfgSub.context)"
-        boxSub = NSBox(frame: NSRect(x: 20, y: 172, width: 580, height: 156))
-        boxSub.titleFont = .systemFont(ofSize: 12, weight: .semibold)
-        boxSub.title = "子服务 · OpenAI 兼容接口（子 Agent · \(initCtxS) · 端口 \(cfgSub.port)）"
+        boxSub = makeEndpointCard(
+            frame: NSRect(x: 20, y: 158, width: 580, height: 170),
+            title: "子服务 · 子 Agent 接口",
+            subtitle: "OpenAI & Anthropic 兼容 · 并行任务路由",
+            context: initCtxS, port: cfgSub.port, key: "sub"
+        )
         serviceView.addSubview(boxSub)
-        if let cv = boxSub.contentView {
-            addRow(cv, "Base URL", apiURL(cfgSub.port), y: 94, tag: "sub_url")
-            addRow(cv, "API Key", loadOrCreateKey(), y: 54, tag: "sub_key")
-            addRow(cv, "模型 ID", modelPrefix + "-UD-Q4_K_XL", y: 14, tag: "sub_model")
-        }
+        addRow(boxSub, "Base URL", apiURL(cfgSub.port), y: 79, tag: "sub_url")
+        addRow(boxSub, "API Key", loadOrCreateKey(), y: 42, tag: "sub_key")
+        addRow(boxSub, "模型 ID", modelPrefix + "-UD-Q4_K_XL", y: 5, tag: "sub_model")
 
-        let agentHint = label(NSRect(x: 22, y: 112, width: 576, height: 44),
+        let agentHint = label(NSRect(x: 22, y: 108, width: 576, height: 42),
             "支持 OpenAI Chat Completions / OpenAI Responses / Anthropic Messages。主 Agent 建议连主服务（256K），子 Agent 并行任务路由到子服务（128K），共用同一把 API Key。")
         agentHint.font = .systemFont(ofSize: 11)
         agentHint.textColor = .secondaryLabelColor
@@ -895,24 +932,89 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func addRow(_ parent: NSView, _ name: String, _ value: String, y: CGFloat, tag: String) {
-        let l = label(NSRect(x: 16, y: y, width: 78, height: 18), name)
-        l.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        l.textColor = .secondaryLabelColor
-        parent.addSubview(l)
+    func makeEndpointCard(frame: NSRect, title: String, subtitle: String, context: String, port: Int, key: String) -> NSView {
+        let card = RoundedView(
+            frame: frame,
+            fill: adaptiveColor(
+                light: NSColor(calibratedWhite: 1, alpha: 1),
+                dark: NSColor(calibratedWhite: 0.155, alpha: 1)
+            ),
+            radius: 12,
+            stroke: adaptiveColor(
+                light: NSColor(calibratedWhite: 0, alpha: 0.09),
+                dark: NSColor(calibratedWhite: 1, alpha: 0.10)
+            )
+        )
 
-        let v = label(NSRect(x: 100, y: y, width: 368, height: 18), value)
+        let icon = NSImageView(frame: NSRect(x: 18, y: 130, width: 24, height: 24))
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        icon.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "接口服务")?
+            .withSymbolConfiguration(symbolConfig)
+        icon.contentTintColor = .secondaryLabelColor
+        card.addSubview(icon)
+
+        let titleLabel = label(NSRect(x: 52, y: 136, width: 312, height: 20), title)
+        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        card.addSubview(titleLabel)
+
+        let subtitleLabel = label(NSRect(x: 52, y: 116, width: 312, height: 16), subtitle)
+        subtitleLabel.font = .systemFont(ofSize: 11.5)
+        subtitleLabel.textColor = .secondaryLabelColor
+        card.addSubview(subtitleLabel)
+
+        addBadge(card, text: "\(context) 上下文", frame: NSRect(x: 374, y: 128, width: 96, height: 26),
+                 tint: .systemGreen, key: "\(key)_context")
+        addBadge(card, text: "端口 \(port)", frame: NSRect(x: 482, y: 128, width: 82, height: 26),
+                 tint: .secondaryLabelColor, key: "\(key)_port")
+        return card
+    }
+
+    func addBadge(_ parent: NSView, text: String, frame: NSRect, tint: NSColor, key: String) {
+        let background = RoundedView(frame: frame, fill: tint.withAlphaComponent(0.11), radius: 8)
+        let title = label(NSRect(x: 0, y: 4, width: frame.width, height: 18), text)
+        title.font = .systemFont(ofSize: 11, weight: .medium)
+        title.textColor = tint
+        title.alignment = .center
+        background.addSubview(title)
+        parent.addSubview(background)
+        endpointBadges[key] = title
+    }
+
+    func addRow(_ parent: NSView, _ name: String, _ value: String, y: CGFloat, tag: String) {
+        let row = RoundedView(
+            frame: NSRect(x: 12, y: y, width: 556, height: 30),
+            fill: adaptiveColor(
+                light: NSColor(calibratedWhite: 0, alpha: 0.025),
+                dark: NSColor(calibratedWhite: 1, alpha: 0.04)
+            ),
+            radius: 7
+        )
+        parent.addSubview(row)
+
+        let l = label(NSRect(x: 14, y: 6, width: 78, height: 18), name)
+        l.font = .systemFont(ofSize: 11.5, weight: .medium)
+        l.textColor = .secondaryLabelColor
+        row.addSubview(l)
+
+        let v = label(NSRect(x: 102, y: 6, width: 352, height: 18), value)
         v.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
         v.isSelectable = true
         v.lineBreakMode = .byTruncatingMiddle
+        v.toolTip = value
         v.identifier = NSUserInterfaceItemIdentifier(tag)
         infoRows.append(v)
-        parent.addSubview(v)
+        row.addSubview(v)
 
-        let b = button(NSRect(x: 478, y: y - 5, width: 78, height: 26), "复制", #selector(dup(_:)))
+        let b = button(NSRect(x: 466, y: 3, width: 76, height: 24), "复制", #selector(dup(_:)))
+        b.bezelStyle = .rounded
+        b.controlSize = .small
+        b.font = .systemFont(ofSize: 11, weight: .medium)
+        b.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "复制")
+        b.imagePosition = .imageLeading
+        b.toolTip = "复制 \(name)"
         b.identifier = NSUserInterfaceItemIdentifier(value)
         copyBtns[tag] = b
-        parent.addSubview(b)
+        row.addSubview(b)
     }
 
     func updateRow(_ tag: String, _ value: String) {
@@ -921,16 +1023,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             v.toolTip = value
         }
         copyBtns[tag]?.identifier = NSUserInterfaceItemIdentifier(value)
-    }
-
-    func setBoxTitle(_ box: NSBox?, _ title: String) {
-        guard let box = box else { return }
-        box.title = title
-        box.needsLayout = true
-        box.layoutSubtreeIfNeeded()
-        if let tf = box.subviews.first(where: { $0 is NSTextField }) as? NSTextField {
-            tf.sizeToFit()
-        }
     }
 
     func syncServiceRows() {
@@ -944,8 +1036,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateRow("sub_model", mid)
         let ctxM = cfgMain.context >= 1024 ? "\(cfgMain.context / 1024)K" : "\(cfgMain.context)"
         let ctxS = cfgSub.context >= 1024 ? "\(cfgSub.context / 1024)K" : "\(cfgSub.context)"
-        setBoxTitle(boxMain, "主服务 · OpenAI 兼容接口（主 Agent · \(ctxM) · 端口 \(cfgMain.port)）")
-        setBoxTitle(boxSub,  "子服务 · OpenAI 兼容接口（子 Agent · \(ctxS) · 端口 \(cfgSub.port)）")
+        endpointBadges["main_context"]?.stringValue = "\(ctxM) 上下文"
+        endpointBadges["main_port"]?.stringValue = "端口 \(cfgMain.port)"
+        endpointBadges["sub_context"]?.stringValue = "\(ctxS) 上下文"
+        endpointBadges["sub_port"]?.stringValue = "端口 \(cfgSub.port)"
     }
 
     func label(_ f: NSRect, _ s: String) -> NSTextField {
@@ -1627,10 +1721,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
                 self.mainDot?.image = statusDotImage(m, size: 20)
                 self.subDot?.image = statusDotImage(s, size: 20)
-                let ctxM = cfgMain.context >= 1024 ? "\(cfgMain.context / 1024)K" : "\(cfgMain.context)"
-                let ctxS = cfgSub.context >= 1024 ? "\(cfgSub.context / 1024)K" : "\(cfgSub.context)"
-                self.mainStatus?.stringValue = m ? "主服务运行中 · \(ctxM) · \(self.selectedQuant?.modelID ?? "")" : "主服务未运行（端口 \(pm)）"
-                self.subStatus?.stringValue = s ? "子服务运行中 · \(ctxS) · 子 Agent 专用" : "子服务未运行（端口 \(ps)）"
+                self.mainStatus?.stringValue = m ? "主服务运行中" : "主服务未运行"
+                self.subStatus?.stringValue = s ? "子服务运行中" : "子服务未运行"
                 self.mainStopBtn?.title = m ? "停止" : "启动"
                 self.subStopBtn?.title = s ? "停止" : "启动"
                 self.mainChatBtn?.isEnabled = m
