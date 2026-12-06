@@ -1,0 +1,12 @@
+# 本地模型权重与运行配置目录
+/models/
+models/
+*.gguf
+*.incomplete
+
+# 编译生成的可执行文件与 App 包
+/Qwen4Local
+/Qwen4Local.app/
+
+# macOS 系统文件
+.DS_Store
