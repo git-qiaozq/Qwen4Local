@@ -546,11 +546,11 @@ final class ServiceMenuItemView: NSView {
         }
         dotLeadingConstraint = dotView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor, constant: 140)
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 13),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 16),
             iconView.heightAnchor.constraint(equalToConstant: 16),
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: dotView.leadingAnchor, constant: -8),
             dotLeadingConstraint,
@@ -576,7 +576,7 @@ final class ServiceMenuItemView: NSView {
         let reservedTitle = title.replacingOccurrences(of: #"\(\d+\)$"#, with: "(00000)", options: .regularExpression)
         let font = titleLabel.font ?? NSFont.menuFont(ofSize: 0)
         let reservedWidth = (reservedTitle as NSString).size(withAttributes: [.font: font]).width
-        dotLeadingConstraint.constant = ceil(reservedWidth) + 8
+        dotLeadingConstraint.constant = ceil(reservedWidth) + 10
         dotView.image = statusDotImage(running, size: 18)
         dotView.toolTip = running ? "运行中" : "已停止"
         needsDisplay = true
@@ -1139,7 +1139,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         card.addSubview(subtitleLabel)
 
         addBadge(card, text: "\(context) 上下文", frame: NSRect(x: 382, y: 124, width: 96, height: 24),
-                 tint: .systemGreen, key: "\(key)_context")
+                 tint: .secondaryLabelColor, key: "\(key)_context")
         addBadge(card, text: "端口 \(port)", frame: NSRect(x: 486, y: 124, width: 82, height: 24),
                  tint: .secondaryLabelColor, key: "\(key)_port")
         return card
