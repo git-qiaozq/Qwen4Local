@@ -525,6 +525,91 @@ final class RoundedView: NSView {
     }
 }
 
+final class ServiceMenuItemView: NSView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let dotView = NSImageView()
+    private var dotLeadingConstraint: NSLayoutConstraint!
+    private var currentTitle = ""
+    private var running = false
+
+    init(title: String, icon: NSImage?, running: Bool) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 204, height: 26))
+        autoresizingMask = [.width]
+
+        iconView.imageScaling = .scaleProportionallyDown
+        titleLabel.font = .menuFont(ofSize: 12.5)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        for view in [iconView, titleLabel, dotView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        dotLeadingConstraint = dotView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor, constant: 140)
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: dotView.leadingAnchor, constant: -8),
+            dotLeadingConstraint,
+            dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dotView.widthAnchor.constraint(equalToConstant: 18),
+            dotView.heightAnchor.constraint(equalToConstant: 18)
+        ])
+        update(title: title, icon: icon, running: running)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func matches(title: String, running: Bool) -> Bool {
+        currentTitle == title && self.running == running
+    }
+
+    func update(title: String, icon: NSImage?, running: Bool) {
+        guard currentTitle != title || self.running != running else { return }
+        currentTitle = title
+        self.running = running
+        iconView.image = icon
+        titleLabel.stringValue = title
+        let reservedTitle = title.replacingOccurrences(of: #"\(\d+\)$"#, with: "(00000)", options: .regularExpression)
+        let font = titleLabel.font ?? NSFont.menuFont(ofSize: 0)
+        let reservedWidth = (reservedTitle as NSString).size(withAttributes: [.font: font]).width
+        dotLeadingConstraint.constant = ceil(reservedWidth) + 8
+        dotView.image = statusDotImage(running, size: 18)
+        dotView.toolTip = running ? "运行中" : "已停止"
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let highlighted = enclosingMenuItem?.isHighlighted == true
+        if highlighted {
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 5, yRadius: 5).fill()
+        }
+        titleLabel.textColor = highlighted ? .selectedMenuItemTextColor : .labelColor
+        iconView.contentTintColor = highlighted ? .selectedMenuItemTextColor : .labelColor
+    }
+
+    private func performAction() {
+        guard let item = enclosingMenuItem, item.isEnabled, let action = item.action else { return }
+        item.menu?.cancelTracking()
+        _ = NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    override func mouseUp(with event: NSEvent) { performAction() }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode) {
+            performAction()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+
 enum StepState { case pending, running, done, skipped }
 func sym(_ s: StepState) -> String {
     switch s {
@@ -627,6 +712,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             b.toolTip = "Qwen4 本地推理服务"
         }
         let menu = NSMenu()
+        menu.font = .menuFont(ofSize: 12.5)
         @discardableResult
         func addItem(_ title: String, _ action: Selector, image: NSImage?, key: String = "") -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
@@ -639,29 +725,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         addItem("打开主窗口", #selector(showWindow), image: menuSymbol("macwindow"))
-        addItem("打开聊天界面（主服务）", #selector(openChat), image: menuSymbol("bubble.left.and.bubble.right"))
+        addItem("打开聊天界面", #selector(openChat), image: menuSymbol("bubble.left.and.bubble.right"))
         let serviceIcon = menuSymbol("server.rack")
         let mainItem = addItem("启动/停止 主服务", #selector(menuToggleMain), image: serviceIcon)
         mainItem.identifier = NSUserInterfaceItemIdentifier("tmain")
         let subItem = addItem("启动/停止 子服务", #selector(menuToggleSub), image: serviceIcon)
         subItem.identifier = NSUserInterfaceItemIdentifier("tsub")
         menu.addItem(.separator())
-        addItem("打开模型存储目录", #selector(openModelDir), image: menuSymbol("folder"))
-        addItem("高级推理设置…", #selector(openSettings), image: menuSymbol("gearshape"), key: ",")
+        addItem("打开模型目录", #selector(openModelDir), image: menuSymbol("folder"))
+        addItem("高级设置…", #selector(openSettings), image: menuSymbol("gearshape"), key: ",")
         menu.addItem(.separator())
         addItem("GitHub", #selector(openSite), image: githubMenuIcon() ?? menuSymbol("link"))
-        addItem("退出 Qwen4", #selector(quitApp), image: menuSymbol("power"), key: "q")
+        addItem("退出 Q4", #selector(quitApp), image: menuSymbol("power"), key: "q")
         statusItem.menu = menu
     }
 
     private func updateServiceMenuItem(_ id: String, service: SvcCfg, running: Bool) {
         let verb = running ? "停止" : "启动"
         let title = "\(verb) \(service.name) (\(service.port))"
-        guard let item = statusItem?.menu?.items.first(where: { $0.identifier?.rawValue == id }),
-              item.title != title else { return }
+        guard let item = statusItem?.menu?.items.first(where: { $0.identifier?.rawValue == id }) else { return }
+        if let view = item.view as? ServiceMenuItemView, view.matches(title: title, running: running) {
+            return
+        }
+
         item.title = title
-        item.image = running ? menuSymbol("stop.circle", color: .systemRed)
-                             : menuSymbol("play.circle", color: .systemGreen)
+        item.image = nil
+        let icon = running ? menuSymbol("stop.circle") : menuSymbol("play.circle")
+        if let view = item.view as? ServiceMenuItemView {
+            view.update(title: title, icon: icon, running: running)
+        } else {
+            item.view = ServiceMenuItemView(title: title, icon: icon, running: running)
+        }
     }
 
     @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
@@ -928,10 +1022,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mainStatus = label(NSRect(x: 46, y: 551, width: 348, height: 19), "主服务未运行")
         mainStatus.font = .systemFont(ofSize: 14, weight: .semibold)
         serviceView.addSubview(mainStatus)
-        mainStopBtn = button(NSRect(x: 404, y: 547, width: 92, height: 28), "启动", #selector(toggleMainUI))
-        serviceView.addSubview(mainStopBtn)
-        mainChatBtn = button(NSRect(x: 502, y: 547, width: 98, height: 28), "聊天界面", #selector(openChat))
+        mainChatBtn = button(NSRect(x: 404, y: 547, width: 92, height: 28), "聊天界面", #selector(openChat))
         serviceView.addSubview(mainChatBtn)
+        mainStopBtn = button(NSRect(x: 508, y: 547, width: 92, height: 28), "启动", #selector(toggleMainUI))
+        serviceView.addSubview(mainStopBtn)
 
         let initCtxM = cfgMain.context >= 1024 ? "\(cfgMain.context / 1024)K" : "\(cfgMain.context)"
         boxMain = makeEndpointCard(
