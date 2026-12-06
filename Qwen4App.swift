@@ -413,13 +413,14 @@ func githubMenuIcon(size: CGFloat = 15) -> NSImage? {
     return img
 }
 
-func quitMenuIcon(size: CGFloat = 15) -> NSImage? {
-    let cfg = NSImage.SymbolConfiguration(pointSize: size - 1.5, weight: .medium)
-    guard let sym = NSImage(systemSymbolName: "power", accessibilityDescription: "退出")?.withSymbolConfiguration(cfg) else {
-        return nil
+func menuSymbol(_ name: String, color: NSColor? = nil) -> NSImage? {
+    var config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
+    if let color = color {
+        config = config.applying(.init(paletteColors: [color]))
     }
-    sym.isTemplate = true
-    return sym
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+    image?.isTemplate = color == nil
+    return image
 }
 
 func statusDotImage(_ on: Bool, size: CGFloat = 18) -> NSImage {
@@ -578,30 +579,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             b.toolTip = "Qwen4 本地推理服务"
         }
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开主窗口", action: #selector(showWindow), keyEquivalent: "")
-        menu.addItem(withTitle: "打开聊天界面（主服务）", action: #selector(openChat), keyEquivalent: "")
-        let m1 = NSMenuItem(title: "启动/停止 主服务", action: #selector(menuToggleMain), keyEquivalent: "")
-        m1.identifier = NSUserInterfaceItemIdentifier("tmain"); menu.addItem(m1)
-        let m2 = NSMenuItem(title: "启动/停止 子服务", action: #selector(menuToggleSub), keyEquivalent: "")
-        m2.identifier = NSUserInterfaceItemIdentifier("tsub"); menu.addItem(m2)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "打开模型存储目录", action: #selector(openModelDir), keyEquivalent: "")
-        menu.addItem(withTitle: "高级推理设置…", action: #selector(openSettings), keyEquivalent: ",")
-        menu.addItem(.separator())
-        let ghItem = NSMenuItem(title: "GitHub", action: #selector(openSite), keyEquivalent: "")
-        ghItem.image = githubMenuIcon(size: 15)
-        if #available(macOS 27.0, *) {
-            ghItem.preferredImageVisibility = .visible
+        @discardableResult
+        func addItem(_ title: String, _ action: Selector, image: NSImage?, key: String = "") -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.image = image
+            if #available(macOS 27.0, *) {
+                item.preferredImageVisibility = .visible
+            }
+            return item
         }
-        menu.addItem(ghItem)
-        let quitItem = NSMenuItem(title: "退出 Qwen4", action: #selector(quitApp), keyEquivalent: "q")
-        quitItem.image = quitMenuIcon(size: 15)
-        if #available(macOS 27.0, *) {
-            quitItem.preferredImageVisibility = .visible
-        }
-        menu.addItem(quitItem)
-        for item in menu.items { item.target = self }
+
+        addItem("打开主窗口", #selector(showWindow), image: menuSymbol("macwindow"))
+        addItem("打开聊天界面（主服务）", #selector(openChat), image: menuSymbol("bubble.left.and.bubble.right"))
+        let serviceIcon = menuSymbol("server.rack")
+        let mainItem = addItem("启动/停止 主服务", #selector(menuToggleMain), image: serviceIcon)
+        mainItem.identifier = NSUserInterfaceItemIdentifier("tmain")
+        let subItem = addItem("启动/停止 子服务", #selector(menuToggleSub), image: serviceIcon)
+        subItem.identifier = NSUserInterfaceItemIdentifier("tsub")
+        menu.addItem(.separator())
+        addItem("打开模型存储目录", #selector(openModelDir), image: menuSymbol("folder"))
+        addItem("高级推理设置…", #selector(openSettings), image: menuSymbol("gearshape"), key: ",")
+        menu.addItem(.separator())
+        addItem("GitHub", #selector(openSite), image: githubMenuIcon() ?? menuSymbol("link"))
+        addItem("退出 Qwen4", #selector(quitApp), image: menuSymbol("power"), key: "q")
         statusItem.menu = menu
+    }
+
+    private func updateServiceMenuItem(_ id: String, service: SvcCfg, running: Bool) {
+        let verb = running ? "停止" : "启动"
+        let title = "\(verb) \(service.name) (\(service.port))"
+        guard let item = statusItem?.menu?.items.first(where: { $0.identifier?.rawValue == id }),
+              item.title != title else { return }
+        item.title = title
+        item.image = running ? menuSymbol("stop.circle", color: .systemRed)
+                             : menuSymbol("play.circle", color: .systemGreen)
     }
 
     @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
@@ -1711,22 +1723,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
-        let pm = cfgMain.port, ps = cfgSub.port
+        let main = cfgMain, sub = cfgSub
         DispatchQueue.global(qos: .utility).async {
-            let m = serverRunning(pm)
-            let s = serverRunning(ps)
+            let m = serverRunning(main.port)
+            let s = serverRunning(sub.port)
             DispatchQueue.main.async {
                 self.refreshing = false
                 let state: MenuRunState = (m && s) ? .allOn : ((m || s) ? .partial : .allOff)
                 if let img = dockMenuIcon(state, size: 19) {
                     self.statusItem?.button?.image = img
                 }
-                if let item = self.statusItem?.menu?.items.first(where: { $0.identifier?.rawValue == "tmain" }) {
-                    item.title = m ? "停止 主服务 (\(pm))" : "启动 主服务 (\(pm))"
-                }
-                if let item = self.statusItem?.menu?.items.first(where: { $0.identifier?.rawValue == "tsub" }) {
-                    item.title = s ? "停止 子服务 (\(ps))" : "启动 子服务 (\(ps))"
-                }
+                self.updateServiceMenuItem("tmain", service: main, running: m)
+                self.updateServiceMenuItem("tsub", service: sub, running: s)
 
                 self.mainDot?.image = statusDotImage(m, size: 20)
                 self.subDot?.image = statusDotImage(s, size: 20)
