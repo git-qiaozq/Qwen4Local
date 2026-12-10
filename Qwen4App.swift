@@ -17,7 +17,7 @@ let logoOffPath = resDir + "/q4-status-off.png"
 var modelDir: String = defaultModelDir
 var cfgMaxWorkers: Int = 8
 var cfgAutoStartMain: Bool = true
-var cfgAutoStartSub: Bool = true
+var cfgAutoStartSub: Bool = false
 var cfgPreferredQuant: String? = nil
 
 struct SvcCfg {
@@ -63,7 +63,7 @@ func loadCfg() {
         if let md = j["model_dir"] as? String, !md.isEmpty { modelDir = md }
         cfgMaxWorkers = j["max_workers"] as? Int ?? 8
         cfgAutoStartMain = j["auto_start_main"] as? Bool ?? true
-        cfgAutoStartSub = j["auto_start_sub"] as? Bool ?? true
+        cfgAutoStartSub = j["auto_start_sub"] as? Bool ?? false
         cfgPreferredQuant = j["preferred_quant"] as? String
         if let m = j["main"] as? [String: Any] {
             cfgMain.port = m["port"] as? Int ?? 8080
@@ -428,9 +428,7 @@ func copyPB(_ s: String) {
 }
 
 // ================= 图标绘制（Dock 同款图标 + 状态角标） =================
-enum MenuRunState { case allOff, partial, allOn }
-
-func dockMenuIcon(_ state: MenuRunState, size: CGFloat = 19) -> NSImage? {
+func dockMenuIcon(mainRunning: Bool, subRunning: Bool, size: CGFloat = 19) -> NSImage? {
     let base = NSImage(contentsOfFile: appIconPath) ?? NSApp.applicationIconImage
     guard let srcImg = base else { return nil }
     let out = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
@@ -439,13 +437,13 @@ func dockMenuIcon(_ state: MenuRunState, size: CGFloat = 19) -> NSImage? {
         // 裁去 AppIcon 外圈透明留白，使菜单栏图标饱满清晰、与相邻应用图标视觉等高
         let crop = NSRect(x: sw * 0.048, y: sh * 0.048, width: sw * 0.904, height: sh * 0.904)
         srcImg.draw(in: rect, from: crop, operation: .sourceOver, fraction: 1.0)
-        if state != .allOff {
+        if mainRunning || subRunning {
             let dot: CGFloat = 6.2
             let badgeRect = NSRect(x: rect.maxX - dot - 0.3, y: 0.3, width: dot, height: dot)
             let ringRect = badgeRect.insetBy(dx: -1.0, dy: -1.0)
             NSColor.black.withAlphaComponent(0.7).setFill()
             NSBezierPath(ovalIn: ringRect).fill()
-            (state == .allOn ? NSColor.systemGreen : NSColor.systemOrange).setFill()
+            (mainRunning ? NSColor.systemGreen : NSColor.systemYellow).setFill()
             NSBezierPath(ovalIn: badgeRect).fill()
         }
         return true
@@ -707,7 +705,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func buildMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let b = statusItem.button {
-            b.image = dockMenuIcon(.allOff, size: 19)
+            b.image = dockMenuIcon(mainRunning: false, subRunning: false)
             b.imagePosition = .imageOnly
             b.toolTip = "Qwen4 本地推理服务"
         }
@@ -869,13 +867,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             workersPopup.target = self; workersPopup.action = #selector(onDeployPrefsChanged)
             cv.addSubview(workersPopup)
 
-            autoMainCheck = NSButton(checkboxWithTitle: "完成后启动主服务", target: self, action: #selector(onDeployPrefsChanged))
+            autoMainCheck = NSButton(checkboxWithTitle: "自动启动主服务", target: self, action: #selector(onDeployPrefsChanged))
             autoMainCheck.frame = NSRect(x: 260, y: 11, width: 146, height: 20)
             autoMainCheck.font = .systemFont(ofSize: 11.5)
             autoMainCheck.state = cfgAutoStartMain ? .on : .off
             cv.addSubview(autoMainCheck)
 
-            autoSubCheck = NSButton(checkboxWithTitle: "同时启动子服务", target: self, action: #selector(onDeployPrefsChanged))
+            autoSubCheck = NSButton(checkboxWithTitle: "自动启动子服务", target: self, action: #selector(onDeployPrefsChanged))
             autoSubCheck.frame = NSRect(x: 412, y: 11, width: 148, height: 20)
             autoSubCheck.font = .systemFont(ofSize: 11.5)
             autoSubCheck.state = cfgAutoStartSub ? .on : .off
@@ -1075,7 +1073,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         serviceView.addSubview(subLogBtn)
 
         let hint2 = label(NSRect(x: 22, y: 25, width: 576, height: 34),
-            "两个服务可独立启停；关闭主窗口不会中断后台推理。菜单栏图标角标：绿点=全部运行，橙点=单服务运行，无角标=已停止。")
+            "两个服务可独立启停，关闭主窗口后仍可在后台推理。主服务运行时菜单栏显示绿点，仅子服务运行时显示黄点，两个服务都停止时无角标。")
         hint2.font = .systemFont(ofSize: 11)
         hint2.textColor = .tertiaryLabelColor
         (hint2.cell as? NSTextFieldCell)?.wraps = true
@@ -1884,8 +1882,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let s = serverRunning(sub.port)
             DispatchQueue.main.async {
                 self.refreshing = false
-                let state: MenuRunState = (m && s) ? .allOn : ((m || s) ? .partial : .allOff)
-                if let img = dockMenuIcon(state, size: 19) {
+                if let img = dockMenuIcon(mainRunning: m, subRunning: s) {
                     self.statusItem?.button?.image = img
                 }
                 self.updateServiceMenuItem("tmain", service: main, running: m)
